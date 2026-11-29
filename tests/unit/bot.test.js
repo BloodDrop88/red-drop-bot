@@ -210,3 +210,132 @@ test('a walk-in button someone else already tapped says who handled it', async (
     assert.ok(sent.find((c) => c.method === 'editMessageText'));
 });
 
+
+// Continue with Telegram through the app: /start login_<token>, then Yes or No.
+const LOGIN_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+
+test('/start login_<token> asks before logging in, with the code and two buttons', async () => {
+    backendAnswers['/auth/bot/telegram-login'] = { status: 200, data: { loginId: LOGIN_ID, code: '47', expiresAt: '2026-11-29T10:00:00Z' } };
+    const { bot, sent } = makeBot();
+    await bot.handleUpdate(message('/start login_abcdefghijklmnopqrstuvwx'));
+
+    assert.equal(backendCalls[0].path, '/auth/bot/telegram-login');
+    assert.deepEqual(backendCalls[0].body, {
+        token: 'abcdefghijklmnopqrstuvwx', chatId: '4242', username: 'sophea_c', firstName: 'Sophea', lastName: null,
+    });
+    assert.equal(backendCalls[0].headers['X-Bot-Secret'], 'test-secret');
+    const question = sent.find((c) => c.method === 'sendMessage');
+    assert.equal(question.payload.text, replies.loginQuestion({ code: '47' }));
+    assert.match(question.payload.text, /Code: 47/);
+    const buttons = question.payload.reply_markup.inline_keyboard.flat();
+    assert.deepEqual(buttons.map((b) => [b.text, b.callback_data]), [
+        ['Yes, log me in', `tglogin_yes:${LOGIN_ID}`],
+        ['No', `tglogin_no:${LOGIN_ID}`],
+    ]);
+    assert.ok(buttons.every((b) => Buffer.byteLength(b.callback_data) <= 64));
+    // The normal link flow is not involved.
+    assert.equal(backendCalls.some((c) => c.path === '/bot/link'), false);
+});
+
+test('/start login_<token> for an expired link says so', async () => {
+    backendAnswers['/auth/bot/telegram-login'] = { status: 410, data: { error: { code: 'LOGIN_LINK_INVALID' } } };
+    const { bot, sent } = makeBot();
+    await bot.handleUpdate(message('/start login_abcdefghijklmnopqrstuvwx'));
+    assert.deepEqual(replyTexts(sent), [replies.loginExpired()]);
+});
+
+function loginTap(answer) {
+    return {
+        update_id: 3,
+        callback_query: {
+            id: 'cb9',
+            from: { id: 4242, is_bot: false, first_name: 'Sophea' },
+            chat_instance: 'x',
+            data: `tglogin_${answer}:${LOGIN_ID}`,
+            message: { message_id: 9, date: 0, chat: { id: 4242, type: 'private' }, text: 'Log in to Red Drop?' },
+        },
+    };
+}
+
+test('Yes, log me in tells the backend, and the question becomes "You are logged in"', async () => {
+    backendAnswers['/auth/bot/telegram-login/answer'] = { status: 200, data: { status: 'approved' } };
+    const { bot, sent } = makeBot();
+    await bot.handleUpdate(loginTap('yes'));
+    assert.deepEqual(backendCalls[0].body, { loginId: LOGIN_ID, chatId: '4242', approve: true });
+    assert.ok(sent.some((c) => c.method === 'answerCallbackQuery'));
+    const edit = sent.find((c) => c.method === 'editMessageText');
+    assert.equal(edit.payload.text, replies.loginApproved());
+});
+
+test('No tells the backend, and an answer that is too late says the link expired', async () => {
+    backendAnswers['/auth/bot/telegram-login/answer'] = { status: 200, data: { status: 'declined' } };
+    let { bot, sent } = makeBot();
+    await bot.handleUpdate(loginTap('no'));
+    assert.equal(backendCalls[0].body.approve, false);
+    assert.equal(sent.find((c) => c.method === 'editMessageText').payload.text, replies.loginDeclined());
+
+    backendAnswers['/auth/bot/telegram-login/answer'] = { status: 410, data: { error: { code: 'LOGIN_LINK_INVALID' } } };
+    ({ bot, sent } = makeBot());
+    await bot.handleUpdate(loginTap('yes'));
+    assert.equal(sent.find((c) => c.method === 'editMessageText').payload.text, replies.loginExpired());
+});
+
+// A new person (needsPhone): a keyboard to share their phone number, log in without it, or say No.
+function contactMessage(contactUserId, phone = '85512345678') {
+    return {
+        update_id: 4,
+        message: {
+            message_id: 11,
+            date: 0,
+            chat: { id: 4242, type: 'private' },
+            from: { id: 4242, is_bot: false, first_name: 'Sophea' },
+            contact: { phone_number: phone, first_name: 'Sophea', ...(contactUserId != null && { user_id: contactUserId }) },
+        },
+    };
+}
+
+test('a new person is offered to share their phone number, log in without it, or say No', async () => {
+    backendAnswers['/auth/bot/telegram-login'] = { status: 200, data: { loginId: LOGIN_ID, code: '47', needsPhone: true } };
+    const { bot, sent } = makeBot();
+    await bot.handleUpdate(message('/start login_abcdefghijklmnopqrstuvwx'));
+    const question = sent.find((c) => c.method === 'sendMessage');
+    assert.equal(question.payload.text, replies.loginQuestionNew({ code: '47' }));
+    const keys = question.payload.reply_markup.keyboard.flat();
+    assert.deepEqual(keys[0], { text: replies.sharePhoneButton(), request_contact: true });
+    assert.deepEqual(keys.slice(1).map((k) => k.text), [replies.loginWithoutPhoneButton(), replies.loginNoButton()]);
+    assert.equal(question.payload.reply_markup.one_time_keyboard, true);
+});
+
+test('sharing their own phone number logs in with it, and the keyboard goes away', async () => {
+    backendAnswers['/auth/bot/telegram-login/answer'] = { status: 200, data: { status: 'approved', phoneSaved: true } };
+    const { bot, sent } = makeBot();
+    await bot.handleUpdate(contactMessage(4242));
+    assert.deepEqual(backendCalls[0].body, { chatId: '4242', approve: true, phone: '85512345678', contactUserId: '4242' });
+    const reply = sent.find((c) => c.method === 'sendMessage');
+    assert.equal(reply.payload.text, replies.loginApprovedWithPhone());
+    assert.deepEqual(reply.payload.reply_markup, { remove_keyboard: true });
+});
+
+test('someone else\'s contact is refused and the keyboard stays', async () => {
+    backendAnswers['/auth/bot/telegram-login/answer'] = { status: 422, data: { error: { code: 'NOT_OWN_PHONE' } } };
+    const { bot, sent } = makeBot();
+    await bot.handleUpdate(contactMessage(null));
+    assert.equal(backendCalls[0].body.contactUserId, undefined);
+    const reply = sent.find((c) => c.method === 'sendMessage');
+    assert.equal(reply.payload.text, replies.notOwnPhone());
+    assert.equal(reply.payload.reply_markup, undefined);
+});
+
+test('the keyboard\'s Log in without sharing and No answer the open question', async () => {
+    backendAnswers['/auth/bot/telegram-login/answer'] = { status: 200, data: { status: 'approved', phoneSaved: false } };
+    let { bot, sent } = makeBot();
+    await bot.handleUpdate(message(replies.loginWithoutPhoneButton()));
+    assert.deepEqual(backendCalls[0].body, { chatId: '4242', approve: true });
+    assert.equal(replyTexts(sent)[0], replies.loginApproved());
+
+    backendAnswers['/auth/bot/telegram-login/answer'] = { status: 200, data: { status: 'declined', phoneSaved: false } };
+    ({ bot, sent } = makeBot());
+    await bot.handleUpdate(message(replies.loginNoButton()));
+    assert.equal(backendCalls[1].body.approve, false);
+    assert.equal(replyTexts(sent)[0], replies.loginDeclined());
+});

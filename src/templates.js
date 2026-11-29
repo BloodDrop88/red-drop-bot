@@ -23,6 +23,28 @@ export const replies = {
     alreadyHandled: () => 'This was already handled.',
     notAllowed: () => 'You are not allowed to do this.',
     buttonExpired: () => 'This button is no longer active.',
+    loginQuestion: ({ code }) =>
+        `Log in to Red Drop?\n\nCode: ${code}\n\n` +
+        'Tap Yes only if you just tapped Continue with Telegram on Red Drop yourself and see this same code there. ' +
+        'Never tap Yes for a link someone sent you.',
+    loginQuestionNew: ({ code }) =>
+        `Log in to Red Drop?\n\nCode: ${code}\n\n` +
+        'Answer only if you just tapped Continue with Telegram on Red Drop yourself and see this same code there. ' +
+        'Never answer for a link someone sent you.\n\n' +
+        'To finish quickly, share your phone number with the button below: it becomes how hospitals and admins reach you. ' +
+        'Or log in without sharing and add an email or phone on the website.',
+    sharePhoneButton: () => '📱 Share my phone number and log in',
+    loginWithoutPhoneButton: () => 'Log in without sharing',
+    loginNoButton: () => 'No, this was not me',
+    notOwnPhone: () => 'Please share your own number with the button below.',
+    loginApprovedWithPhone: () => 'You are logged in, and your phone number is saved. Go back to Red Drop: it continues by itself.',
+    loginApprovedPhoneNotSaved: () =>
+        'You are logged in. Red Drop only takes Cambodian phone numbers, so add an email or phone on the website. ' +
+        'Go back to Red Drop: it continues by itself.',
+    loginApproved: () => 'You are logged in. Go back to Red Drop: it continues by itself.',
+    loginApprovedShort: () => 'Logged in',
+    loginDeclined: () => 'Login cancelled. Nothing was changed.',
+    loginExpired: () => 'This login link has expired or was already used. Go back to Red Drop and tap Continue with Telegram again.',
 };
 
 // Messages the backend queues in its outbox (api.md, Templates). Placeholders come from the notification's params.
@@ -110,6 +132,13 @@ const notifications = {
     join_request: (p) => ({
         text: `${p.applicantFirstName} (${p.title}) asked to join ${p.organization}. Please review the request.`,
         buttons: [[{ text: 'Review request', link: '/profile/organization' }]],
+    }),
+    // To platform admins, when the organization has no admin of its own to review the request.
+    join_request_unmanaged: (p) => ({
+        text:
+            `${p.applicantFirstName} (${p.title}) asked to join ${p.organization}, which has no admin on Red Drop yet. ` +
+            'Please review the request.',
+        buttons: [[{ text: 'Review request', link: '/admin/orgs' }]],
     }),
     join_decided: (p) => ({
         text: p.approved

@@ -148,6 +148,9 @@ test('stale_admin and request_expired link to the request', () => {
 test('organization templates say what was decided', () => {
     const url = 'https://reddrop.example';
     const join = renderNotification('join_request', { organization: 'Calmette', applicantFirstName: 'Dara', title: 'Nurse' }, url);
+    const unmanaged = renderNotification('join_request_unmanaged', { organization: 'Preah Kossamak', applicantFirstName: 'Dara', title: 'Nurse' }, url);
+    assert.match(unmanaged.text, /Dara \(Nurse\) asked to join Preah Kossamak, which has no admin on Red Drop yet/);
+    assert.deepEqual(unmanaged.buttons, [[{ text: 'Review request', url: `${url}/admin/orgs` }]]);
     assert.match(join.text, /Dara \(Nurse\) asked to join Calmette/);
     assert.deepEqual(join.buttons, [[{ text: 'Review request', url: `${url}/profile/organization` }]]);
     assert.match(renderNotification('join_decided', { organization: 'Calmette', approved: true }, url).text, /now a member/);
